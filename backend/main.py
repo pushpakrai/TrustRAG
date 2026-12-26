@@ -1,0 +1,88 @@
+import os
+from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+from . import agent, retrieval
+from .db import Document, Review, Run, db
+from .llm import Gemini
+
+def auth(x_api_token: str = Header("")):
+    token = os.getenv("API_TOKEN")
+    if token and x_api_token != token:
+        raise HTTPException(401, "Wrong or missing API token")
+
+app = FastAPI(title="TrustRAG Pro", version="2.0", dependencies=[Depends(auth)])
+
+class Query(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    document_ids: list[str] | None = None
+
+class Decision(BaseModel):
+    claim: int = Field(ge=0)
+    approved: bool
+    note: str = Field("", max_length=500)
+
+def failed(error):
+    return HTTPException(503, f"{type(error).__name__}: {str(error)[:300]}")
+
+@app.get("/health")
+def health():
+    return {"ok": True, "gemini_configured": bool(os.getenv("GEMINI_API_KEY"))}
+
+@app.get("/documents")
+def documents():
+    with db() as s:
+        return [{"id": d.id, "name": d.name} for d in s.query(Document).all()]
+
+@app.post("/documents")
+def upload(file: UploadFile = File(...)):
+    raw = file.file.read(10_000_001)
+    if len(raw) > 10_000_000:
+        raise HTTPException(413, "File is larger than 10 MB")
+    try:
+        return retrieval.ingest(file.filename or "upload.txt", raw, Gemini())
+    except ValueError as error:
+        raise HTTPException(422, str(error))
+    except Exception as error:
+        raise failed(error)
+
+@app.delete("/documents/{doc_id}")
+def remove(doc_id: str):
+    if not retrieval.delete(doc_id):
+        raise HTTPException(404, "Document not found")
+    return {"deleted": doc_id}
+
+@app.post("/ask")
+def ask(query: Query):
+    try:
+        return agent.ask(query.question, query.document_ids, Gemini())
+    except Exception as error:
+        raise failed(error)
+
+@app.get("/runs")
+def runs():
+    with db() as s:
+        rows = s.query(Run).order_by(Run.created.desc()).limit(20).all()
+        reviews = s.query(Review).all()
+        return [{**r.result, "reviews": {v.claim: v.approved for v in reviews if v.run_id == r.id}} for r in rows]
+
+@app.post("/runs/{run_id}/reviews")
+def review(run_id: str, decision: Decision):
+    with db() as s:
+        run = s.get(Run, run_id)
+        if not run or decision.claim >= len(run.result["citations"]):
+            raise HTTPException(404, "Run or claim not found")
+        s.merge(Review(run_id=run_id, claim=decision.claim, approved=decision.approved, note=decision.note))
+    return {"saved": True}
+
+@app.get("/stats")
+def stats():
+    with db() as s:
+        results = [r.result for r in s.query(Run).all()]
+        decisions = [v.approved for v in s.query(Review).all()]
+    blocked = [b for r in results for b in r["blocked"]]
+    return {"runs": len(results),
+            "answered": sum(r["status"] == "verified" for r in results),
+            "abstained": sum(r["status"] == "abstained" for r in results),
+            "blocked_by_code": sum(b["layer"] == "code" for b in blocked),
+            "blocked_by_model": sum(b["layer"] == "model" for b in blocked),
+            "human_approved": sum(decisions), "human_rejected": len(decisions) - sum(decisions)}

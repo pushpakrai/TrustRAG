@@ -1,0 +1,5 @@
+Northwind Sample Co. is fictional. Employees receive 12 days of casual leave per calendar year.
+=== page ===
+Planned leave must be requested at least 7 days in advance. Sick leave longer than 3 consecutive days requires a medical certificate.
+=== page ===
+Earned leave accrues at 1.5 days per month. A maximum of 30 earned leave days may be carried forward.

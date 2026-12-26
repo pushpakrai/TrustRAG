@@ -1,0 +1,66 @@
+"""API tests with a fake Gemini and a real SQLite + Chroma store. No API key needed."""
+import os, tempfile
+os.environ.update(DATA_DIR=tempfile.mkdtemp(), DATABASE_URL=os.getenv("TEST_DATABASE_URL", ""), API_TOKEN="", FI_API_KEY="", FI_SECRET_KEY="")
+import pytest
+from fastapi.testclient import TestClient
+from backend import main
+from backend.agent import gate
+
+FACT = "Staff get 12 days of casual leave per year."
+
+class FakeGemini:
+    def embed(self, texts):
+        return [[1.0, len(t) % 7 / 10, 0.5] for t in texts]
+
+    def json(self, prompt):
+        if "search queries" in prompt or "found no proof" in prompt:
+            return {"queries": ["casual leave"]}
+        if '"verdicts"' in prompt:
+            return {"verdicts": [{"id": 0, "supported": True}]}
+        if "maternity" in prompt:
+            return {"claims": []}
+        claim = FACT.replace("12", "30") if "bonus" in prompt else FACT
+        return {"claims": [{"claim": claim, "quote": FACT, "passage": 0}]}
+
+@pytest.fixture
+def client(monkeypatch):
+    monkeypatch.setattr(main, "Gemini", FakeGemini)
+    client = TestClient(main.app)
+    client.post("/documents", files={"file": ("policy.txt", FACT.encode())})
+    return client
+
+def test_answer_review_and_stats(client):
+    body = client.post("/ask", json={"question": "How much casual leave?"}).json()
+    assert body["status"] == "verified" and body["citations"][0]["page"] == 1
+    assert body["trace"][1]["mode"] == "hybrid"
+    saved = client.post(f"/runs/{body['id']}/reviews", json={"claim": 0, "approved": True})
+    assert saved.status_code == 200
+    assert client.get("/runs").json()[0]["reviews"] == {"0": True}
+    assert client.get("/stats").json()["human_approved"] == 1
+
+def test_abstains_after_rewriting_the_search(client):
+    body = client.post("/ask", json={"question": "What is the maternity leave?"}).json()
+    assert body["status"] == "abstained"
+    assert "rewrite" in [s["step"] for s in body["trace"]]
+
+def test_invented_number_is_blocked(client):
+    body = client.post("/ask", json={"question": "Is there a bonus leave?"}).json()
+    assert body["status"] == "abstained" and body["blocked"][0]["layer"] == "code"
+
+def test_delete_duplicate_and_limits(client):
+    again = client.post("/documents", files={"file": ("policy.txt", FACT.encode())}).json()
+    assert again["duplicate"]
+    assert client.delete(f"/documents/{again['document_id']}").status_code == 200
+    assert client.get("/documents").json() == []
+    big = client.post("/documents", files={"file": ("big.txt", b"a" * 10_000_001)})
+    assert big.status_code == 413
+
+def test_token_is_enforced(client, monkeypatch):
+    monkeypatch.setenv("API_TOKEN", "secret")
+    assert client.get("/documents").status_code == 401
+    assert client.get("/documents", headers={"X-API-Token": "secret"}).status_code == 200
+
+def test_gate_blocks_bad_sources():
+    assert gate(FACT, FACT, None)
+    assert gate(FACT, "a quote that is not there", {"text": FACT})
+    assert gate(FACT, FACT, {"text": FACT}) is None
