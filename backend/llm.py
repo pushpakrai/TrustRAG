@@ -1,7 +1,23 @@
-"""Gemini client with back-off for free-tier rate limits."""
-import json, os, time
+"""Gemini client with back-off for free-tier rate limits and safe JSON parsing."""
+import json
+import os
+import re
+import time
 from google import genai
 from google.genai import errors, types
+
+
+def _parse_json(raw):
+    text = (raw or "").strip()
+    if not text:
+        raise ValueError("Model returned an empty response")
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.IGNORECASE).strip()
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object from model")
+    return data
+
 
 class Gemini:
     def __init__(self):
@@ -25,7 +41,7 @@ class Gemini:
         config = types.GenerateContentConfig(response_mime_type="application/json")
         reply = self._retry(lambda: self.client.models.generate_content(
             model=self.model, contents=prompt, config=config))
-        return json.loads(reply.text)
+        return _parse_json(reply.text)
 
     def embed(self, texts):
         vectors = []

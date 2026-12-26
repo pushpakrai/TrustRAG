@@ -49,7 +49,8 @@ def ask(question, doc_ids=None, llm=None):
             with span("claim_generation", attempt=attempt):
                 draft = llm.json(
                     f'{SAFE}\nAnswer only from the passages, in at most 5 one-sentence claims. Copy each quote '
-                    'exactly and write numbers as the quote does. If the answer is not there, return no claims. '
+                    'exactly and keep all numbers as digits exactly as written in the quote (for example, write 3, not three). '
+                    'If the answer is not there, return no claims. '
                     'JSON {"claims": [{"claim": "", "quote": "", "passage": 0}]}\n'
                     f'Question: {question}\n<data>{context}</data>').get("claims", [])[:5]
             step("draft", claims=len(draft))
