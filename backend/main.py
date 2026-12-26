@@ -26,7 +26,11 @@ def failed(error):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "gemini_configured": bool(os.getenv("GEMINI_API_KEY"))}
+    return {
+        "ok": True,
+        "gemini_configured": bool(os.getenv("GEMINI_API_KEY")),
+        "vector_backend": retrieval.vector_backend_name(),
+    }
 
 @app.get("/documents")
 def documents():

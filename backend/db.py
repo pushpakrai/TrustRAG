@@ -27,6 +27,12 @@ class Chunk(Base):
     page = Column(Integer)
     text = Column(Text)
 
+class ChunkVector(Base):
+    __tablename__ = "chunk_vectors"
+    id = Column(String, ForeignKey("chunks.id"), primary_key=True)
+    doc_id = Column(String, ForeignKey("documents.id"), index=True)
+    embedding = Column(JSON)
+
 class Run(Base):
     __tablename__ = "runs"
     id = Column(String, primary_key=True)
