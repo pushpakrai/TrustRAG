@@ -7,6 +7,7 @@ load_dotenv()
 API = os.getenv("API_URL", "http://localhost:8000")
 HEADERS = {"X-API-Token": os.getenv("API_TOKEN", "")}
 
+
 def call(method, route, **kwargs):
     try:
         reply = requests.request(method, API + route, headers=HEADERS, timeout=300, **kwargs)
@@ -15,6 +16,8 @@ def call(method, route, **kwargs):
         st.error(reply.json().get("detail", reply.text))
     except (requests.RequestException, ValueError):
         st.error("Backend is not reachable. Start it with: uvicorn backend.main:app")
+    return None
+
 
 st.set_page_config(page_title="TrustRAG Pro", layout="wide")
 st.title("TrustRAG Pro")
@@ -26,27 +29,51 @@ with st.sidebar:
     if st.button("Index documents"):
         for f in files or []:
             with st.spinner(f"Indexing {f.name}"):
-                if call("POST", "/documents", files={"file": (f.name, f.getvalue())}):
-                    st.success(f"Indexed {f.name}")
+                res = call("POST", "/documents", files={"file": (f.name, f.getvalue())})
+                if res:
+                    if res.get("duplicate"):
+                        st.info(f"Already indexed {f.name} (duplicate skipped)")
+                    else:
+                        st.success(f"Indexed {f.name} ({res.get('chunks', 0)} chunks)")
     documents = call("GET", "/documents") or []
     options = {f'{d["name"]} ({d["id"][:6]})': d["id"] for d in documents}
     chosen = st.multiselect("Search in", list(options), default=list(options))
-    if chosen and st.button("Delete selected"):
-        for name in chosen:
-            call("DELETE", f"/documents/{options[name]}")
-        st.rerun()
+    if chosen:
+        with st.expander("Manage documents"):
+            confirm_delete = st.checkbox(f"Confirm deleting {len(chosen)} selected document(s)")
+            if st.button("Delete selected", disabled=not confirm_delete):
+                for name in chosen:
+                    call("DELETE", f"/documents/{options[name]}")
+                st.rerun()
+    health = call("GET", "/health")
+    if health:
+        st.divider()
+        st.caption(
+            f"Backend: online | Gemini key: {'set' if health.get('gemini_configured') else 'missing'} "
+            f"| Vectors: {health.get('vector_backend', 'unknown')}"
+        )
 
 research, review, reliability = st.tabs(["Research", "Human review", "Reliability"])
 
 with research:
-    question = st.text_area("Your question")
+    st.caption("Quick demo questions (for sample_policy.txt):")
+    q1, q2, q3 = st.columns(3)
+    if q1.button("Casual leave (supported)"):
+        st.session_state.question_input = "How many days of casual leave does an employee get?"
+    if q2.button("Earned leave carry-forward (supported)"):
+        st.session_state.question_input = "How much earned leave can be carried forward?"
+    if q3.button("Maternity leave (abstain)"):
+        st.session_state.question_input = "How many weeks of maternity leave are allowed?"
+
+    question = st.text_area("Your question", key="question_input")
     if st.button("Research and verify", type="primary") and question.strip():
         if not chosen:
             st.warning("Index and select a document first.")
         else:
             with st.spinner("Planning, retrieving and checking"):
                 st.session_state.result = call(
-                    "POST", "/ask", json={"question": question, "document_ids": [options[n] for n in chosen]})
+                    "POST", "/ask", json={"question": question, "document_ids": [options[n] for n in chosen]}
+                )
     result = st.session_state.get("result")
     if result:
         (st.success if result["status"] == "verified" else st.warning)(result["answer"])
@@ -59,7 +86,17 @@ with research:
         with st.expander("Agent steps"):
             st.json(result["trace"])
         with st.expander("Future AGI local evaluation"):
-            st.json(result["evaluation"])
+            ev = result.get("evaluation") or {}
+            if ev.get("status") == "scored" and ev.get("metrics"):
+                cols = st.columns(len(ev["metrics"]))
+                for col, (name, info) in zip(cols, ev["metrics"].items()):
+                    label = name.replace("_", " ").title()
+                    col.metric(label, f'{info["score"]:.2f}', "Pass" if info["passed"] else "Fail")
+            elif "lexical_overlap_estimate" in ev:
+                st.metric("Lexical overlap estimate (fallback)", f'{ev["lexical_overlap_estimate"]:.2f}')
+                if ev.get("note"):
+                    st.caption(ev["note"])
+            st.json(ev)
 
 with review:
     runs = [r for r in call("GET", "/runs") or [] if r["citations"]]
@@ -88,5 +125,10 @@ with reliability:
     if stats:
         for column, key in zip(st.columns(3), ["runs", "answered", "abstained"]):
             column.metric(key.capitalize(), stats[key])
-        st.bar_chart({k.replace("_", " "): [stats[k]] for k in
-                      ["blocked_by_code", "blocked_by_model", "human_approved", "human_rejected"]}, stack=False)
+        st.bar_chart(
+            {
+                k.replace("_", " "): [stats[k]]
+                for k in ["blocked_by_code", "blocked_by_model", "human_approved", "human_rejected"]
+            },
+            stack=False,
+        )
