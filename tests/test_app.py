@@ -63,4 +63,24 @@ def test_token_is_enforced(client, monkeypatch):
 def test_gate_blocks_bad_sources():
     assert gate(FACT, FACT, None)
     assert gate(FACT, "a quote that is not there", {"text": FACT})
+    assert gate(FACT, "short", {"text": "short"})
+    assert gate(FACT.replace("12", "30"), FACT, {"text": FACT})
     assert gate(FACT, FACT, {"text": FACT}) is None
+
+def test_model_layer_blocks_unsupported_claim(client, monkeypatch):
+    class RejectingGemini(FakeGemini):
+        def json(self, prompt):
+            if '"verdicts"' in prompt:
+                return {"verdicts": [{"id": 0, "supported": False, "reason": "not implied"}]}
+            return super().json(prompt)
+
+    monkeypatch.setattr(main, "Gemini", RejectingGemini)
+    body = client.post("/ask", json={"question": "How much casual leave?"}).json()
+    assert body["status"] == "abstained"
+    assert any(b["layer"] == "model" and b["reason"] == "not implied" for b in body["blocked"])
+
+def test_json_parser_strips_markdown_fences():
+    from backend.llm import _parse_json
+    assert _parse_json('```json\n{"ok": true}\n```') == {"ok": True}
+    with pytest.raises(ValueError):
+        _parse_json("[1, 2, 3]")
