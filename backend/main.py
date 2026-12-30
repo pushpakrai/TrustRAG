@@ -1,5 +1,5 @@
 import os
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from . import agent, retrieval
 from .db import Document, Review, Run, db
@@ -10,7 +10,8 @@ def auth(x_api_token: str = Header("")):
     if token and x_api_token != token:
         raise HTTPException(401, "Wrong or missing API token")
 
-app = FastAPI(title="TrustRAG Pro", version="2.0", dependencies=[Depends(auth)])
+app = FastAPI(title="TrustRAG Pro", version="2.0")
+protected = APIRouter(dependencies=[Depends(auth)])
 
 class Query(BaseModel):
     question: str = Field(min_length=3, max_length=2000)
@@ -32,12 +33,12 @@ def health():
         "vector_backend": retrieval.vector_backend_name(),
     }
 
-@app.get("/documents")
+@protected.get("/documents")
 def documents():
     with db() as s:
         return [{"id": d.id, "name": d.name} for d in s.query(Document).all()]
 
-@app.post("/documents")
+@protected.post("/documents")
 def upload(file: UploadFile = File(...)):
     raw = file.file.read(10_000_001)
     if len(raw) > 10_000_000:
@@ -49,27 +50,27 @@ def upload(file: UploadFile = File(...)):
     except Exception as error:
         raise failed(error)
 
-@app.delete("/documents/{doc_id}")
+@protected.delete("/documents/{doc_id}")
 def remove(doc_id: str):
     if not retrieval.delete(doc_id):
         raise HTTPException(404, "Document not found")
     return {"deleted": doc_id}
 
-@app.post("/ask")
+@protected.post("/ask")
 def ask(query: Query):
     try:
         return agent.ask(query.question, query.document_ids, Gemini())
     except Exception as error:
         raise failed(error)
 
-@app.get("/runs")
+@protected.get("/runs")
 def runs():
     with db() as s:
         rows = s.query(Run).order_by(Run.created.desc()).limit(20).all()
         reviews = s.query(Review).all()
         return [{**r.result, "reviews": {v.claim: v.approved for v in reviews if v.run_id == r.id}} for r in rows]
 
-@app.post("/runs/{run_id}/reviews")
+@protected.post("/runs/{run_id}/reviews")
 def review(run_id: str, decision: Decision):
     with db() as s:
         run = s.get(Run, run_id)
@@ -78,7 +79,7 @@ def review(run_id: str, decision: Decision):
         s.merge(Review(run_id=run_id, claim=decision.claim, approved=decision.approved, note=decision.note))
     return {"saved": True}
 
-@app.get("/stats")
+@protected.get("/stats")
 def stats():
     with db() as s:
         results = [r.result for r in s.query(Run).all()]
@@ -90,3 +91,5 @@ def stats():
             "blocked_by_code": sum(b["layer"] == "code" for b in blocked),
             "blocked_by_model": sum(b["layer"] == "model" for b in blocked),
             "human_approved": sum(decisions), "human_rejected": len(decisions) - sum(decisions)}
+
+app.include_router(protected)

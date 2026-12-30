@@ -57,6 +57,7 @@ def test_delete_duplicate_and_limits(client):
 
 def test_token_is_enforced(client, monkeypatch):
     monkeypatch.setenv("API_TOKEN", "secret")
+    assert client.get("/health").status_code == 200
     assert client.get("/documents").status_code == 401
     assert client.get("/documents", headers={"X-API-Token": "secret"}).status_code == 200
 
