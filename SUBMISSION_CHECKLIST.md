@@ -27,3 +27,13 @@
 - [ ] Record and upload the 2–3 minute demo video (set visibility to anyone with the link)
 - [ ] Optional (bonus points): Add `FI_API_KEY` and `FI_SECRET_KEY` to `.env`, capture a Future AGI trace screenshot, and add it to `README.md`
 - [ ] Submit the Spaces form before **7 Jan 2027, 11:59 PM IST**
+
+## Rollback Plan (If a Release Regression Occurs)
+1. **Identify last known-good commit:** Run `git log -n 5 --oneline` (e.g. `efa2b44` or `945edb9`).
+2. **Revert cleanly without rewriting shared history:**
+   ```bash
+   git revert <bad_commit_sha> --no-edit
+   git push origin main
+   ```
+3. **Render & Streamlit Cloud recovery:** Both platforms auto-deploy from `main`. If Render fails a build, open the Render dashboard → **Deploys** → **Rollback to** the previous healthy deploy.
+4. **Verify health after rollback:** Confirm `GET https://trustrag-pro-api.onrender.com/health` returns `{"ok":true}` and `python -m pytest tests -v` passes locally.

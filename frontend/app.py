@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from evaluation.exports import build_markdown_report
 from evaluation.streamlit_page import render_evaluation_studio
 
 load_dotenv()
@@ -239,7 +240,6 @@ with review:
         st.info("Verified runs appear here for human sign-off before exporting.")
     else:
         run = st.selectbox("Select run to review", runs, format_func=lambda r: f'{r["question"][:80]} ({r["id"][:6]})')
-        report_lines = [f"# Verified Research Report\n\n**Question:** {run['question']}\n"]
         for i, c in enumerate(run["citations"]):
             state = run["reviews"].get(str(i))
             status_text = {True: "Approved", False: "Rejected", None: "Pending review"}[state]
@@ -253,11 +253,10 @@ with review:
             if no.button("Reject", key=f'{run["id"]}-{i}-no', use_container_width=True):
                 call("POST", f'/runs/{run["id"]}/reviews', json={"claim": i, "approved": False})
                 st.rerun()
-            if state is True:
-                report_lines.append(f'- {c["claim"]}\n  > "{c["quote"]}" ({c["document"]}, page {c["page"]})')
             st.divider()
-        if len(report_lines) > 1:
-            st.download_button("Download approved report.md", "\n".join(report_lines), "report.md")
+        report_md = build_markdown_report(run)
+        if report_md:
+            st.download_button("Download approved report.md", report_md, "report.md")
 
 with reliability:
     stats = call("GET", "/stats")

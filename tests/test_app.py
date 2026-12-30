@@ -149,3 +149,139 @@ def test_evaluation_studio_runs_compare_and_auth(client, tmp_path, monkeypatch):
     monkeypatch.setenv("API_TOKEN", "secret-token")
     assert client.get("/evaluations/runs").status_code == 401
     assert client.get("/evaluations/runs", headers={"X-API-Token": "secret-token"}).status_code == 200
+
+
+def test_human_review_persistence_and_invalid_claims(client):
+    client.post("/documents", files={"file": ("policy.txt", b"Each employee gets 12 days of casual leave.", "text/plain")})
+    run = client.post("/ask", json={"question": "How much casual leave?"}).json()
+    run_id = run["id"]
+
+    # Approve and confirm persistence via GET /runs
+    assert client.post(f"/runs/{run_id}/reviews", json={"claim": 0, "approved": True, "note": "verified"}).status_code == 200
+    stored = next(r for r in client.get("/runs").json() if r["id"] == run_id)
+    assert stored["reviews"].get("0") is True or stored["reviews"].get(0) is True
+
+    # Update to Reject and confirm no duplicate review rows
+    assert client.post(f"/runs/{run_id}/reviews", json={"claim": 0, "approved": False, "note": "revoked"}).status_code == 200
+    stored_after = next(r for r in client.get("/runs").json() if r["id"] == run_id)
+    assert stored_after["reviews"].get("0") is False or stored_after["reviews"].get(0) is False
+
+    # Invalid claim indices and nonexistent run ID
+    assert client.post(f"/runs/{run_id}/reviews", json={"claim": 99, "approved": True}).status_code == 404
+    assert client.post(f"/runs/{run_id}/reviews", json={"claim": -1, "approved": True}).status_code == 422
+    assert client.post("/runs/nonexistent-id/reviews", json={"claim": 0, "approved": True}).status_code == 404
+
+
+def test_evaluation_comparison_regressions_and_validation(client, tmp_path, monkeypatch):
+    from evaluation import router as eval_router
+
+    monkeypatch.setenv("EVAL_DB_PATH", str(tmp_path / "eval_cmp.sqlite3"))
+    cases = [
+        {"id": f"case-{i}", "question": f"Q{i}", "expected_abstain": False, "expected_terms": ["ok"], "require_citation": True}
+        for i in range(1, 9)
+    ]
+    # Baseline: 6 pass (1-6), 2 fail (7-8) -> 75.0%
+    baseline_answers = {f"Q{i}": ("ok" if i <= 6 else "wrong") for i in range(1, 9)}
+    # Current: 7 pass (1-5, 7-8), 1 fail (6) -> 87.5% (2 improved: 7,8; 1 regressed: 6; 5 unchanged: 1-5)
+    current_answers = {f"Q{i}": ("ok" if i != 6 else "wrong") for i in range(1, 9)}
+
+    try:
+        eval_router.configure_runner(
+            lambda q, _=None: {"answer": baseline_answers[q], "abstained": False, "citations": [{"claim": "ok"}]}
+        )
+        r_base = client.post("/evaluations/runs", json={"dataset": "matrix-v1", "cases": cases}).json()
+        assert r_base["summary"]["passed"] == 6 and r_base["summary"]["failed"] == 2
+
+        eval_router.configure_runner(
+            lambda q, _=None: {"answer": current_answers[q], "abstained": False, "citations": [{"claim": "ok"}]}
+        )
+        r_curr = client.post("/evaluations/runs", json={"dataset": "matrix-v1", "cases": cases}).json()
+        assert r_curr["summary"]["passed"] == 7 and r_curr["summary"]["failed"] == 1
+
+        cmp = client.get("/evaluations/compare", params={"base": r_base["id"], "current": r_curr["id"]}).json()
+        assert cmp["base_pass_rate"] == 0.75 and cmp["current_pass_rate"] == 0.875
+        assert cmp["pass_rate_delta"] == 0.125
+        assert cmp["improvements"] == ["case-7", "case-8"]
+        assert cmp["regressions"] == ["case-6"]
+        assert len(cmp["unchanged"]) == 5
+
+        # Incompatible dataset and changed expectations are rejected with 422
+        r_other = client.post("/evaluations/runs", json={"dataset": "other-ds", "cases": cases[:1]}).json()
+        assert client.get("/evaluations/compare", params={"base": r_base["id"], "current": r_other["id"]}).status_code == 422
+        changed = [{**cases[0], "expected_terms": ["different"]}]
+        r_changed = client.post("/evaluations/runs", json={"dataset": "matrix-v1", "cases": changed}).json()
+        assert client.get("/evaluations/compare", params={"base": r_base["id"], "current": r_changed["id"]}).status_code == 422
+
+        # Runner exceptions are counted as errors, never passed
+        def failing_runner(_q, _=None):
+            raise RuntimeError("boom")
+
+        eval_router.configure_runner(failing_runner)
+        r_err = client.post("/evaluations/runs", json={"dataset": "matrix-v1", "cases": cases[:1]}).json()
+        assert r_err["summary"]["errors"] == 1 and r_err["summary"]["passed"] == 0
+    finally:
+        eval_router.configure_runner(main._evaluation_adapter)
+
+
+def test_csv_and_markdown_exports():
+    import csv
+    import io
+    from evaluation.exports import build_evaluation_csv, build_markdown_report
+
+    csv_text = build_evaluation_csv(
+        "run-123",
+        "northwind-v1",
+        [
+            {
+                "case_id": "c1",
+                "question": 'Casual leave, "quote", and\nnewline — ₹100',
+                "expected": {"expected_abstain": False, "expected_terms": ["12"]},
+                "status": "passed",
+                "reason": "Verified",
+                "observed": {"answer": "=1+1"},
+            },
+            {
+                "case_id": "c2",
+                "question": "@SUM(A1:A2)",
+                "expected": {"expected_abstain": True},
+                "status": "failed",
+                "reason": "-bad",
+                "observed": {"answer": "+cmd"},
+            },
+        ],
+    )
+    rows = list(csv.DictReader(io.StringIO(csv_text)))
+    assert len(rows) == 2
+    assert rows[0]["Run ID"] == "run-123" and rows[0]["Result"] == "PASSED"
+    assert rows[0]["Observed Answer"] == "'=1+1"
+    assert rows[1]["Evaluation Question"] == "'@SUM(A1:A2)" and rows[1]["Reason"] == "'-bad"
+    assert rows[1]["Observed Answer"] == "'+cmd"
+
+    run_data = {
+        "id": "run-abc",
+        "question": "What are the leave rules?",
+        "citations": [
+            {"claim": "12 days casual leave", "quote": "receives 12 days", "document": "policy.txt", "page": 1},
+            {"claim": "Rejected claim", "quote": "bad quote", "document": "policy.txt", "page": 2},
+            {"claim": "Pending claim", "quote": "pending quote", "document": "policy.txt", "page": 3},
+        ],
+        "reviews": {"0": True, "1": False},
+    }
+    md = build_markdown_report(run_data)
+    assert md is not None
+    assert "run-abc" in md
+    assert "12 days casual leave" in md and "policy.txt, page 1" in md
+    assert "Rejected claim" not in md and "Pending claim" not in md
+    assert build_markdown_report({**run_data, "reviews": {"0": False}}) is None
+
+
+def test_health_and_guard_lab_matrix(client):
+    health = client.get("/health")
+    assert health.status_code == 200 and health.json()["ok"] is True
+
+    bad_quote = client.post("/guard/check", json={
+        "claim": "Employees get unlimited leave.",
+        "quote": "Employees receive unlimited casual leave.",
+        "source_text": "Each employee receives 12 days of casual leave.",
+    }).json()
+    assert not bad_quote["passed"]

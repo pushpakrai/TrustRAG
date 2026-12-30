@@ -1,8 +1,8 @@
-import csv
-import io
 import json
 import requests
 import streamlit as st
+
+from evaluation.exports import build_evaluation_csv, expected_outcome_label
 
 DEFAULT_TEST_SET = {
     "dataset": "northwind-v1",
@@ -84,13 +84,6 @@ def _run_batch(api_url: str, headers: dict[str, str], payload: dict) -> dict | N
     except requests.RequestException as exc:
         st.error(f"Evaluation run failed: {exc}")
         return None
-
-
-def _expected_label(exp: dict) -> str:
-    if exp.get("expected_abstain"):
-        return "Abstain (out of scope)"
-    terms = exp.get("expected_terms") or []
-    return ", ".join(terms) if terms else "Cited answer"
 
 
 def _status_badge(status: str) -> str:
@@ -226,7 +219,7 @@ def render_evaluation_studio(
                 "#": idx + 1,
                 "Case ID": x["case_id"],
                 "Evaluation Question": x["question"],
-                "Expected Outcome": _expected_label(x["expected"]),
+                "Expected Outcome": expected_outcome_label(x["expected"]),
                 "Result": _status_badge(x.get("status", "passed" if x["passed"] else "failed")),
                 "Reason": x.get("reason", ""),
                 "Observed Answer": x["observed"].get("answer", ""),
@@ -236,13 +229,10 @@ def render_evaluation_studio(
         st.dataframe(records, use_container_width=True, hide_index=True)
 
         if records:
-            output = io.StringIO()
-            writer = csv.DictWriter(output, fieldnames=list(records[0].keys()))
-            writer.writeheader()
-            writer.writerows(records)
+            csv_payload = build_evaluation_csv(data["id"], data["dataset"], data["cases"])
             st.download_button(
                 "Export CSV",
-                output.getvalue(),
+                csv_payload,
                 file_name=f"evaluation_{data['id'][:8]}.csv",
                 mime="text/csv",
                 key="eval_export_csv",

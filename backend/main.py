@@ -85,7 +85,7 @@ def runs():
 def review(run_id: str, decision: Decision):
     with db() as s:
         run = s.get(Run, run_id)
-        if not run or decision.claim >= len(run.result["citations"]):
+        if not run or decision.claim < 0 or decision.claim >= len(run.result["citations"]):
             raise HTTPException(404, "Run or claim not found")
         s.merge(Review(run_id=run_id, claim=decision.claim, approved=decision.approved, note=decision.note))
     return {"saved": True}
