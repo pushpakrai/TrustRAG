@@ -1,5 +1,15 @@
-Northwind Sample Co. is fictional. Employees receive 12 days of casual leave per calendar year.
+Northwind Sample Co. — Employee Leave & Attendance Policy (Fictional Reference Policy, v2.4)
+Section 1: Casual Leave
+Each full-time employee receives 12 days of casual leave per calendar year, credited on January 1. Unused casual leave expires on December 31 and cannot be carried forward or encashed. Casual leave may be taken for up to 2 consecutive days without prior managerial escalation, unless it borders a public holiday.
 === page ===
-Planned leave must be requested at least 7 days in advance. Sick leave longer than 3 consecutive days requires a medical certificate.
+Section 2: Planned Leave & Sick Leave
+Planned leave must be requested at least 7 days in advance through the HR portal. Sick leave longer than 3 consecutive days requires a medical certificate from a registered physician submitted within 48 hours of returning to work. Short-term sick leave of 1 to 3 days only requires notifying the reporting manager before 10:00 AM.
 === page ===
-Earned leave accrues at 1.5 days per month. A maximum of 30 earned leave days may be carried forward.
+Section 3: Earned Leave & Carry-Forward
+Earned leave accrues at 1.5 days per completed month of service. A maximum of 30 earned leave days may be carried forward into the next calendar year; any balance above 30 days lapses at year-end unless approved for year-end encashment by Finance.
+=== page ===
+Section 4: Bereavement & Public Holidays
+Employees are granted up to 5 days of paid bereavement leave for the loss of an immediate family member (spouse, parent, child, or sibling). Northwind Sample Co. observes 10 fixed public holidays and 2 optional floating holidays per calendar year.
+=== page ===
+Section 5: Probation, Sabbaticals & Unlisted Benefits
+Employees in their 90-day probation period accrue earned leave at the standard rate of 1.5 days per month, but may only utilize accrued days after completing 60 days of service. Unpaid sabbatical requests require 24 months of continuous tenure and VP approval. Any leave type or allowance not explicitly listed in this document is governed by local statutory minimums or separate HR addenda.

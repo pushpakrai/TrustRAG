@@ -1,8 +1,9 @@
 import os
 from fastapi import APIRouter, Depends, FastAPI, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field
+from sqlalchemy import func
 from . import agent, retrieval
-from .db import Document, Review, Run, db
+from .db import Chunk, Document, Review, Run, db
 from .llm import Gemini
 
 def auth(x_api_token: str = Header("")):
@@ -22,8 +23,17 @@ class Decision(BaseModel):
     approved: bool
     note: str = Field("", max_length=500)
 
+class GuardCheck(BaseModel):
+    claim: str = Field(min_length=1, max_length=1000)
+    quote: str = Field(max_length=2000)
+    source_text: str = Field(min_length=1, max_length=5000)
+
 def failed(error):
     return HTTPException(503, f"{type(error).__name__}: {str(error)[:300]}")
+
+@app.get("/")
+def root():
+    return {"service": "TrustRAG Pro", "status": "ok", "docs": "/docs", "health": "/health"}
 
 @app.get("/health")
 def health():
@@ -36,7 +46,8 @@ def health():
 @protected.get("/documents")
 def documents():
     with db() as s:
-        return [{"id": d.id, "name": d.name} for d in s.query(Document).all()]
+        counts = dict(s.query(Chunk.doc_id, func.count(Chunk.id)).group_by(Chunk.doc_id).all())
+        return [{"id": d.id, "name": d.name, "chunks": counts.get(d.id, 0)} for d in s.query(Document).all()]
 
 @protected.post("/documents")
 def upload(file: UploadFile = File(...)):
@@ -78,6 +89,11 @@ def review(run_id: str, decision: Decision):
             raise HTTPException(404, "Run or claim not found")
         s.merge(Review(run_id=run_id, claim=decision.claim, approved=decision.approved, note=decision.note))
     return {"saved": True}
+
+@protected.post("/guard/check")
+def guard_check(body: GuardCheck):
+    reason = agent.gate(body.claim, body.quote, {"text": body.source_text})
+    return {"passed": reason is None, "reason": reason or "Passed quote and numeric verification"}
 
 @protected.get("/stats")
 def stats():

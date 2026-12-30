@@ -85,3 +85,19 @@ def test_json_parser_strips_markdown_fences():
     assert _parse_json('```json\n{"ok": true}\n```') == {"ok": True}
     with pytest.raises(ValueError):
         _parse_json("[1, 2, 3]")
+
+def test_root_and_guard_check_endpoint(client):
+    root = client.get("/")
+    assert root.status_code == 200 and root.json()["service"] == "TrustRAG Pro"
+    bad = client.post("/guard/check", json={
+        "claim": "Employees get 30 days of casual leave.",
+        "quote": "Employees receive 12 days of casual leave.",
+        "source_text": "Employees receive 12 days of casual leave.",
+    }).json()
+    assert not bad["passed"] and "30" in bad["reason"]
+    good = client.post("/guard/check", json={
+        "claim": "Employees get 12 days of casual leave.",
+        "quote": "Employees receive 12 days of casual leave.",
+        "source_text": "Employees receive 12 days of casual leave.",
+    }).json()
+    assert good["passed"]
