@@ -1,4 +1,4 @@
-"""Future AGI local evaluation with explicit failure reporting."""
+"""Future AGI local evaluation with lexical-overlap fallback."""
 import re
 
 
@@ -15,13 +15,15 @@ def evaluate_result(result):
         return {"status": "not_applicable", "reason": "Agent abstained; no claims to score"}
     context = "\n".join(c["quote"] for c in result["citations"])
     answer = " ".join(c["claim"] for c in result["citations"])
+    overlap = _overlap_score(answer, context)
     try:
         from fi.evals import evaluate
     except Exception as exc:
         return {
-            "status": "error",
-            "reason": f"Future AGI evaluator unavailable: {exc}",
-            "lexical_overlap_estimate": _overlap_score(answer, context),
+            "status": "fallback",
+            "method": "lexical_overlap",
+            "lexical_overlap_estimate": overlap,
+            "detail": str(exc),
         }
     scores = {}
     for metric in ("faithfulness", "claim_support"):
@@ -36,9 +38,12 @@ def evaluate_result(result):
             }
         except Exception as exc:
             scores[metric] = {"error": f"{type(exc).__name__}: {exc}"}
-    all_ok = all("score" in x for x in scores.values())
-    out = {"status": "scored" if all_ok else "partial_error", "metrics": scores}
-    if not all_ok:
-        out["note"] = "Local Future AGI metrics failed to load in this environment (e.g. OS policy blocking native DLLs)."
-        out["lexical_overlap_estimate"] = _overlap_score(answer, context)
-    return out
+    if all("score" in x for x in scores.values()):
+        return {"status": "scored", "metrics": scores}
+    return {
+        "status": "fallback",
+        "method": "lexical_overlap",
+        "lexical_overlap_estimate": overlap,
+        "note": "Local NLI/Levenshtein metrics unavailable on this host; showing lexical overlap estimate.",
+        "detail": scores,
+    }

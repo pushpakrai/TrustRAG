@@ -4,8 +4,20 @@ import streamlit as st
 from dotenv import load_dotenv
 
 load_dotenv()
-API = os.getenv("API_URL", "http://localhost:8000")
-HEADERS = {"X-API-Token": os.getenv("API_TOKEN", "")}
+
+
+def _cfg(name, default=""):
+    val = os.getenv(name)
+    if val:
+        return val
+    try:
+        return st.secrets.get(name, default)
+    except Exception:
+        return default
+
+
+API = _cfg("API_URL", "http://localhost:8000").rstrip("/")
+HEADERS = {"X-API-Token": _cfg("API_TOKEN", "")}
 
 
 def call(method, route, **kwargs):
