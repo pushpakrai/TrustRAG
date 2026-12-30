@@ -1,90 +1,128 @@
 # TrustRAG Pro
 
-Document Q&A agent built for **Future AGI Hacks (Track 05: Research and Knowledge Work)**.
+Evidence-grounded document research and verification workbench built with FastAPI, Streamlit, Gemini, and hybrid retrieval.
 
-People act on long policies and handbooks. An AI that invents or misquotes a number can cost someone a deadline or a claim. TrustRAG Pro answers only what it can verify verbatim from uploaded PDF, TXT, or Markdown files, and abstains when evidence is missing.
+## Live demo
+- **Web App (Streamlit Cloud):** https://trustrag-pro.streamlit.app/
+- **Backend API Docs (Render):** https://trustrag-pro-api.onrender.com/docs
+- **GitHub Repository:** https://github.com/pushpakrai/TrustRAG
 
-## Architecture
-- **Frontend:** Streamlit (`frontend/app.py`) — upload/index files, run queries, inspect blocked claims, approve/reject claims, export `report.md`, view reliability metrics.
-- **Backend:** FastAPI (`backend/main.py`) — document ingestion, hybrid search, two-layer verification agent, review audit log.
-- **Retrieval:** BM25 (`rank-bm25`) + Gemini embeddings (`gemini-embedding-2`) merged with Reciprocal Rank Fusion. Uses ChromaDB by default, with a SQL-backed cosine fallback (`chunk_vectors` + NumPy) on hosts that block Chroma's native gRPC DLL.
-- **Persistence:** SQLite for local development, PostgreSQL via `DATABASE_URL` or Docker Compose.
-- **LLM:** `gemini-3.5-flash-lite` with retry/backoff for free-tier rate limits.
-- **Observability & Evals:** Optional OpenTelemetry export to Future AGI (`FI_API_KEY`, `FI_SECRET_KEY`) and local scoring via `ai-evaluation`.
+> Note: The backend runs on Render's free tier and may take ~30–50 seconds to wake on the first request after inactivity.
+
+## Problem statement
+People act on long policies, contracts, and handbooks. Standard RAG pipelines can paraphrase numbers or state unsupported claims with high confidence, which can cost a user a deadline or a claim. TrustRAG Pro answers only what it can prove verbatim from uploaded documents and abstains when evidence is missing.
+
+## Features
+- **Two-layer claim verification:**
+  - **Layer 1 (deterministic code gate):** Requires every drafted claim to carry a verbatim substring quote from the retrieved passage and preserves all numeric values exactly.
+  - **Layer 2 (model NLI check):** Verifies whether the cited quote actually entails the claim; unsupported claims are blocked and logged.
+- **Self-correcting retrieval retry:** If zero claims survive verification, the agent rewrites the search queries once before abstaining.
+- **Guard Lab (`/guard/check`):** Interactive tester for checking how Layer 1 catches fabricated quotes or altered numbers.
+- **Evaluation Studio (`/evaluations/*`):** Run real batches against the live agent pipeline, persist run history, compare baseline vs. current runs (improvements, regressions, pass-rate delta), and export results to CSV.
+- **Human Review & Export:** Analysts approve or reject individual verified claims before exporting `report.md`.
+
+## System architecture
 
 ```mermaid
 flowchart LR
-  UI[Streamlit] --> API[FastAPI] --> P[Plan] --> R[Hybrid retrieval] --> D[Draft claims]
-  D --> C[Code gate] --> M[Model check]
-  M -->|nothing proved, once| W[Rewrite search] --> R
-  M --> DB[(SQLite / PostgreSQL)] --> H[Human review]
+  UI[Streamlit UI] --> API[FastAPI Backend]
+  API --> P[Query Planner]
+  P --> R[Hybrid Retrieval: BM25 + Gemini Embeddings]
+  R --> D[Claim Drafter]
+  D --> C[Layer 1: Verbatim Quote & Numeric Gate]
+  C --> M[Layer 2: NLI Model Check]
+  M -->|0 claims verified, retry once| W[Query Rewriter] --> R
+  M --> DB[(SQLite / PostgreSQL)]
+  DB --> H[Human Review & Report Export]
 ```
 
-## Live evaluation (`eval_results.md`)
-Measured against `sample_policy.txt` using `gemini-3.5-flash-lite` and `gemini-embedding-2` (`python -m scripts.evaluate`):
+## Technology stack
+- **Frontend:** Streamlit (`frontend/app.py`, `evaluation/streamlit_page.py`)
+- **Backend:** FastAPI + Uvicorn (`backend/main.py`, `evaluation/router.py`)
+- **LLM & Embeddings:** Google Gemini (`gemini-3.5-flash-lite`, `gemini-embedding-2`)
+- **Retrieval:** Hybrid BM25 (`rank-bm25`) + vector search (ChromaDB primary, SQL/NumPy cosine fallback on hosts where native gRPC is blocked) fused via Reciprocal Rank Fusion
+- **Persistence:** SQLAlchemy (SQLite locally, PostgreSQL via `DATABASE_URL` or Docker Compose) + SQLite evaluation history (`EVAL_DB_PATH`)
+- **Observability & Evaluation:** Future AGI OpenTelemetry tracing (`FI_API_KEY`, `FI_SECRET_KEY`) and `ai-evaluation` (`faithfulness`, `claim_support`) with lexical-overlap fallback when native DLLs are blocked
 
-| Question | Expected | Result | Blocked | Seconds |
-|---|---|---|---:|---:|
-| How many days of casual leave does an employee get? | 12 | pass | 0 | 7.2 |
-| How early must planned leave be requested? | 7 | pass | 0 | 3.8 |
-| When is a medical certificate needed for sick leave? | 3 | pass | 0 | 3.8 |
-| How much earned leave can be carried forward? | 30 | pass | 0 | 3.6 |
-| How many weeks of maternity leave are allowed? | abstain | pass | 0 | 23.3 |
-| What is the work from home allowance? | abstain | pass | 0 | 15.1 |
+## Installation
+Requires Python 3.11 or 3.12.
 
-**Result:** 6/6 passed (up from 5/6 on the first live run: Gemini initially wrote *"three consecutive days"* instead of *"3 consecutive days"*, so the drafting prompt in `backend/agent.py` was tightened to preserve digits verbatim from the quote).
-
-## Run locally (Python 3.11 or 3.12)
 ```powershell
+git clone https://github.com/pushpakrai/TrustRAG.git
+cd TrustRAG
 py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env      # add GEMINI_API_KEY from https://aistudio.google.com/apikey
-python -m uvicorn backend.main:app
+Copy-Item .env.example .env
 ```
 
-In a second terminal:
-```powershell
-.\.venv\Scripts\Activate.ps1
+On macOS/Linux:
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Start the backend and frontend in separate terminals:
+```bash
+python -m uvicorn backend.main:app --port 8000
 python -m streamlit run frontend/app.py
 ```
 
-Open `http://localhost:8501` (API docs at `http://localhost:8000/docs`).
+Open `http://localhost:8501` (FastAPI docs at `http://localhost:8000/docs`).
 
-On macOS/Linux: `python3 -m venv .venv`, `source .venv/bin/activate`, and `cp .env.example .env`.
+## Gemini API configuration
+Add your key to `.env` (never commit `.env`):
+```env
+GEMINI_API_KEY=your_gemini_api_key
+API_TOKEN=optional_shared_secret
+```
+When deploying Streamlit Community Cloud separately from Render, set `API_URL` and `API_TOKEN` in Streamlit Secrets (keep `GEMINI_API_KEY` on the backend only).
 
-### Windows Smart App Control notes
-- `backend/__init__.py` sets `DISABLE_SQLALCHEMY_CEXT=1` on Windows so SQLAlchemy runs in pure Python.
-- `backend/retrieval.py` falls back to `sql-cosine` if `chromadb`'s `cygrpc` DLL is blocked.
-- `requirements.txt` pins `litellm==1.79.3` to avoid an `ai-evaluation` (`openai<2`) vs `litellm` (`openai>=2.20`) dependency conflict.
+## API documentation
+| Method | Route | Description |
+|---|---|---|
+| `GET` | `/` | Service metadata |
+| `GET` | `/health` | Backend health, Gemini key status, active vector backend |
+| `POST`, `GET`, `DELETE` | `/documents`, `/documents/{doc_id}` | Index, list (with chunk counts), and delete documents |
+| `POST` | `/ask` | Run the multi-stage verification agent |
+| `POST` | `/guard/check` | Test Layer 1 verbatim quote & numeric gate |
+| `GET` | `/runs` | List recent runs and review decisions |
+| `POST` | `/runs/{run_id}/reviews` | Approve or reject a verified claim |
+| `GET` | `/stats` | Aggregate run and claim counts |
+| `POST`, `GET` | `/evaluations/runs`, `/evaluations/runs/{run_id}` | Execute and inspect real evaluation batches |
+| `GET` | `/evaluations/compare` | Compare baseline and current evaluation runs |
 
-## Deploy
-- **Docker Compose (backend + frontend + PostgreSQL):**
+## Evaluation methodology
+1. **Unit & API regression suite (`tests/test_app.py`):** Uses a deterministic `FakeGemini` stub to verify ingestion, duplicate detection, deletion, Layer 1 numeric blocking, Layer 2 model rejection, abstention after retry, `API_TOKEN` enforcement, `/guard/check`, and `/evaluations/*`.
+2. **Live Gemini evaluation (`scripts/evaluate.py`):** Runs against `sample_policy.txt` (`gemini-3.5-flash-lite` + `gemini-embedding-2`) and writes `eval_results.md` (6/6 passed: 4 grounded numeric answers, 2 out-of-scope abstentions).
+3. **Evaluation Studio:** Runs real batches through `agent.ask` and records `passed`, `failed`, and `error` counts separately without simulated scores.
+
+## Testing and CI
+```bash
+python -m pytest tests -v --cov=backend
+python -m scripts.evaluate
+```
+GitHub Actions runs `pytest` on every push and pull request.
+
+## Deployment
+- **Docker Compose (local full stack with PostgreSQL):**
   ```bash
   docker compose up --build
   ```
-- **Cloud hosting (free tier):**
-  1. Deploy the FastAPI backend on **Render** using `render.yaml` and set `GEMINI_API_KEY`.
-  2. Deploy `frontend/app.py` on **Streamlit Community Cloud** and set `API_URL = "https://<your-render-service>.onrender.com"` in App Settings → Secrets.
+- **Render + Streamlit Community Cloud:**
+  - Backend deploys via `render.yaml` (`uvicorn backend.main:app --host 0.0.0.0 --port $PORT`).
+  - Frontend deploys `frontend/app.py` with `API_URL` and `API_TOKEN` configured in Streamlit Secrets.
 
-## API
-| Method | Route | Purpose |
-|---|---|---|
-| GET | `/health` | health, Gemini key status, active vector backend |
-| POST, GET, DELETE | `/documents` | index, list, remove documents |
-| POST | `/ask` | run the verification agent |
-| GET | `/runs` | recent runs with review decisions |
-| POST | `/runs/{id}/reviews` | approve or reject a claim |
-| GET | `/stats` | reliability counts |
+## Known limitations
+- Scanned PDFs require OCR prior to ingestion.
+- Layer 2 NLI verification relies on an LLM and is not infallible; human sign-off is required before exporting reports.
+- `API_TOKEN` is a shared secret rather than multi-user RBAC; do not upload confidential files to a public demo instance.
+- Render free-tier instances sleep after inactivity, and free-tier Gemini keys are subject to rate limits.
+- Default SQLite storage on Render's ephemeral disk resets on redeploy unless `DATABASE_URL` / `EVAL_DB_PATH` points to persistent storage.
 
-## Tests
-```bash
-python -m pytest tests -v --cov=backend   # 8 unit & API tests (mocked LLM, no key needed)
-python -m scripts.evaluate                # live Gemini eval, writes eval_results.md
-```
-
-## Limits
-- Scanned PDFs require OCR before indexing.
-- The Layer 2 model check can still make mistakes; human approval is required before exporting `report.md`.
-- `API_TOKEN` is a shared secret, not multi-user auth. Do not upload sensitive documents to a public instance.
-- Free-tier Gemini enforces rate limits, so requests may take longer during retries.
+## Future AGI Hacks submission
+- **Track:** 05 — Research and Knowledge Work
+- **Positioning:** TrustRAG Pro — Evidence-Grounded AI Research & Reliability Workbench
+- **Submission portal:** https://spaces.geekroom.co.in/dashboard/future-agi-hacks?tab=submissions
