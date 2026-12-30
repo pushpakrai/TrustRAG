@@ -108,4 +108,17 @@ def stats():
             "blocked_by_model": sum(b["layer"] == "model" for b in blocked),
             "human_approved": sum(decisions), "human_rejected": len(decisions) - sum(decisions)}
 
+from evaluation.router import router as evaluation_router, configure_runner
+
+
+def _evaluation_adapter(question: str, doc_ids: list[str] | None = None) -> dict:
+    result = agent.ask(question, doc_ids, Gemini())
+    citations = result.get("citations") or []
+    abstained = bool(result.get("abstained", not citations))
+    answer = str(result.get("answer") or " ".join(c.get("claim", "") for c in citations))
+    return {"answer": answer, "abstained": abstained, "citations": citations}
+
+
+configure_runner(_evaluation_adapter)
+protected.include_router(evaluation_router)
 app.include_router(protected)

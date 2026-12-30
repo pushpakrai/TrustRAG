@@ -101,3 +101,51 @@ def test_root_and_guard_check_endpoint(client):
         "source_text": "Employees receive 12 days of casual leave.",
     }).json()
     assert good["passed"]
+
+
+def test_evaluation_studio_runs_compare_and_auth(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("EVAL_DB_PATH", str(tmp_path / "eval_test.sqlite3"))
+    client.post("/documents", files={"file": ("policy.txt", b"Each employee gets 12 days of casual leave.", "text/plain")})
+
+    batch = {
+        "dataset": "northwind-test",
+        "cases": [
+            {
+                "id": "c1",
+                "question": "How many days of casual leave?",
+                "expected_abstain": False,
+                "expected_terms": ["12"],
+                "require_citation": True,
+            },
+            {
+                "id": "c2",
+                "question": "What is the sabbatical budget?",
+                "expected_abstain": False,
+                "expected_terms": ["999"],
+                "require_citation": True,
+            },
+        ],
+    }
+
+    r1 = client.post("/evaluations/runs", json=batch)
+    assert r1.status_code == 200
+    s1 = r1.json()["summary"]
+    assert s1["total"] == 2 and s1["passed"] == 1 and s1["failed"] == 1 and s1["errors"] == 0
+
+    runs = client.get("/evaluations/runs").json()
+    assert len(runs) == 1
+    detail = client.get(f"/evaluations/runs/{r1.json()['id']}").json()
+    assert len(detail["cases"]) == 2
+    assert {c["case_id"]: c["status"] for c in detail["cases"]} == {"c1": "passed", "c2": "failed"}
+
+    # Second run where c2 is now expected_terms=["12"]? Wait: comparison rejects changed expectations!
+    # Instead, let's test compare with identical expectations on a second run.
+    r2 = client.post("/evaluations/runs", json=batch)
+    assert r2.status_code == 200
+    cmp = client.get("/evaluations/compare", params={"base": r1.json()["id"], "current": r2.json()["id"]}).json()
+    assert cmp["shared_cases"] == 2 and cmp["pass_rate_delta"] == 0.0
+
+    # Enforce API_TOKEN on evaluation routes
+    monkeypatch.setenv("API_TOKEN", "secret-token")
+    assert client.get("/evaluations/runs").status_code == 401
+    assert client.get("/evaluations/runs", headers={"X-API-Token": "secret-token"}).status_code == 200

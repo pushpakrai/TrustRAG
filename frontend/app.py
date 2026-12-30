@@ -1,8 +1,15 @@
 import os
 from pathlib import Path
+import sys
 import requests
 import streamlit as st
 from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from evaluation.streamlit_page import render_evaluation_studio
 
 load_dotenv()
 
@@ -56,9 +63,19 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-st.markdown('<div class="hero-title">TrustRAG Pro</div>', unsafe_allow_html=True)
 st.markdown(
-    '<div class="hero-sub">Evidence-gated document research agent — every claim must pass verbatim quote, numeric, and NLI verification.</div>',
+    """
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:4px;">
+      <svg width="34" height="34" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M18 3L31 10.5V25.5L18 33L5 25.5V10.5L18 3Z" stroke="#10B981" stroke-width="2.2" fill="#121826"/>
+        <path d="M11.5 14.5L18 18L24.5 14.5M11.5 20L18 23.5L24.5 20" stroke="#10B981" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div>
+        <div class="hero-title" style="margin:0;">TrustRAG Pro</div>
+        <div class="hero-sub" style="margin:0;">Evidence Intelligence Workspace — every claim must pass verbatim quote, numeric, and NLI verification.</div>
+      </div>
+    </div>
+    """,
     unsafe_allow_html=True,
 )
 
@@ -106,8 +123,8 @@ with st.sidebar:
             f"Vectors: {health.get('vector_backend', 'unknown')}"
         )
 
-research, guard_lab, review, reliability = st.tabs(
-    ["Research & Verify", "Guard Lab", "Human Review & Export", "Reliability & Setup"]
+research, guard_lab, eval_studio, review, reliability = st.tabs(
+    ["Research & Verify", "Guard Lab", "Evaluation Studio", "Human Review & Export", "Reliability & Setup"]
 )
 
 with research:
@@ -181,6 +198,9 @@ with research:
             elif "lexical_overlap_estimate" in ev:
                 st.metric("Lexical overlap estimate (fallback)", f'{ev["lexical_overlap_estimate"]:.2f}')
             st.json(ev)
+
+with eval_studio:
+    render_evaluation_studio(API, _cfg("API_TOKEN", ""), active_doc_ids=[options[n] for n in chosen])
 
 with guard_lab:
     st.markdown("#### Deterministic Verification Gate Tester (Layer 1)")
