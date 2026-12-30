@@ -6,8 +6,7 @@ Evidence-grounded document research and verification workbench built with FastAP
 - **Web App (Streamlit Cloud):** https://trustrag-pro.streamlit.app/
 - **Backend API Docs (Render):** https://trustrag-pro-api.onrender.com/docs
 - **GitHub Repository:** https://github.com/pushpakrai/TrustRAG
-
-> Note: The backend runs on Render's free tier and may take ~30–50 seconds to wake on the first request after inactivity.
+- **Youtube Video:** https://youtu.be/2k6G47ji-Zw
 
 ## Problem statement
 People act on long policies, contracts, and handbooks. Standard RAG pipelines can paraphrase numbers or state unsupported claims with high confidence, which can cost a user a deadline or a claim. TrustRAG Pro answers only what it can prove verbatim from uploaded documents and abstains when evidence is missing.
